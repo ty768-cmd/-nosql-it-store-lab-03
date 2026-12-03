@@ -1,0 +1,656 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SmartFarm Multi-Greenhouse + History (Cloud Firestore)</title>
+  <link href="https://fonts.googleapis.com/css2?family=Prompt:wght@300;400;500;600&display=swap" rel="stylesheet">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+  <style>
+    body {
+      font-family: 'Prompt', sans-serif;
+      background: linear-gradient(135deg, #f8fafc 0%, #ecfdf5 50%, #eff6ff 100%);
+      min-height: 100vh;
+    }
+    .panel {
+      background: rgba(255, 255, 255, 0.92);
+      backdrop-filter: blur(8px);
+      border: 1px solid #e2e8f0;
+    }
+  </style>
+</head>
+<body class="p-4 md:p-8 text-slate-700">
+  <div class="max-w-6xl mx-auto space-y-6">
+    <!-- แจ้งเตือนกรณีลืมใส่ firebaseConfig -->
+    <div id="configWarning" class="hidden rounded-2xl bg-amber-50 border border-amber-200 p-4 text-sm text-amber-800">
+      <strong>ยังไม่ได้ตั้งค่า Firebase:</strong> กรุณานำค่า <code>firebaseConfig</code> มาวางในไฟล์ <code>index.html</code> ก่อนใช้งาน
+    </div>
+
+    <!-- ส่วนหัว -->
+    <header class="panel rounded-2xl p-6 shadow-sm flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+      <div>
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="text-xs font-medium px-3 py-1 rounded-full bg-emerald-100 text-emerald-800">
+            SmartFarm NoSQL Lab
+          </span>
+          <span class="text-xs font-medium px-2.5 py-1 rounded-full bg-sky-100 text-sky-800">
+            ● Real-time + History Logs
+          </span>
+        </div>
+        <h1 class="text-2xl font-semibold text-slate-800 mt-2">
+          ระบบจำลอง SmartFarm หลายโรงเรือน (Sensors, Motors & History)
+        </h1>
+        <p class="text-sm text-slate-500">
+          เก็บสถานะล่าสุดที่ <code>greenhouses/{id}</code> และเก็บประวัติย้อนหลังที่ <code>greenhouses/{id}/logs</code>
+        </p>
+      </div>
+
+      <div class="flex flex-wrap gap-2">
+        <button id="btnInitFarm" type="button"
+          class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-medium transition">
+          + สร้างข้อมูลเริ่มต้น 3 โรงเรือน
+        </button>
+        <button id="btnSimTick" type="button"
+          class="px-4 py-2 rounded-xl bg-sky-100 hover:bg-sky-200 text-sky-800 text-sm font-medium transition">
+          สุ่มค่าเซ็นเซอร์ 1 รอบ
+        </button>
+        <button id="btnResetFarm" type="button"
+          class="px-4 py-2 rounded-xl bg-rose-100 hover:bg-rose-200 text-rose-700 text-sm font-medium transition">
+          ล้างข้อมูลโรงเรือน
+        </button>
+      </div>
+    </header>
+
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+      <!-- ฝั่งซ้าย: ฟอร์มจำลองการส่งข้อมูลเซ็นเซอร์และมอเตอร์ -->
+      <section class="lg:col-span-5 panel rounded-2xl p-6 shadow-sm h-fit">
+        <h2 class="text-lg font-semibold text-slate-800 mb-4">จำลองส่งค่าเซ็นเซอร์ & สถานะมอเตอร์</h2>
+        <form id="telemetryForm" class="space-y-4">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label class="block text-sm font-medium mb-1">รหัสโรงเรือน (ID)</label>
+              <select id="ghId"
+                class="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-emerald-300">
+                <option value="GH-01">GH-01 (ผักสลัด)</option>
+                <option value="GH-02">GH-02 (มะเดื่อฝรั่ง)</option>
+                <option value="GH-03">GH-03 (เมล่อน/ผักใบ)</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-sm font-medium mb-1">ชื่อโรงเรือน</label>
+              <input type="text" id="ghName" required value="โรงเรือน 1 — ผักสลัด"
+                class="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-emerald-300" />
+            </div>
+          </div>
+
+          <div class="grid grid-cols-3 gap-3">
+            <div>
+              <label class="block text-sm font-medium mb-1">แสง (Lux)</label>
+              <input type="number" id="lightLux" required min="0" value="18500"
+                class="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-emerald-300" />
+            </div>
+            <div>
+              <label class="block text-sm font-medium mb-1">อุณหภูมิ (°C)</label>
+              <input type="number" id="tempC" required step="0.1" value="29.5"
+                class="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-emerald-300" />
+            </div>
+            <div>
+              <label class="block text-sm font-medium mb-1">ความชื้น (%)</label>
+              <input type="number" id="humidityPct" required step="0.1" min="0" max="100" value="72.0"
+                class="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-emerald-300" />
+            </div>
+          </div>
+
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label class="block text-sm font-medium mb-1">มอเตอร์ปั๊มน้ำ (Pump)</label>
+              <select id="pumpMotor"
+                class="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-emerald-300">
+                <option value="ON">ON (เปิด)</option>
+                <option value="OFF">OFF (ปิด)</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-sm font-medium mb-1">มอเตอร์พัดลม/พ่นหมอก</label>
+              <select id="fanMotor"
+                class="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-emerald-300">
+                <option value="OFF">OFF (ปิด)</option>
+                <option value="ON">ON (เปิด)</option>
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <label class="block text-sm font-medium mb-1">ฟิลด์เซ็นเซอร์เพิ่มเติม (JSON — Schema-less)</label>
+            <textarea id="extraSensors" rows="2"
+              class="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white font-mono text-xs focus:outline-none focus:ring-2 focus:ring-emerald-300">{"soil_moisture": 65}</textarea>
+          </div>
+
+          <button type="submit"
+            class="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-medium shadow-sm transition">
+            ส่งข้อมูล & บันทึกประวัติขึ้น Firestore
+          </button>
+        </form>
+      </section>
+
+      <!-- ฝั่งขวา: แสดงผลสถานะทุกโรงเรือน + รายการประวัติย้อนหลังของโรงเรือนที่เลือก -->
+      <section class="lg:col-span-7 space-y-6">
+        <!-- การ์ดสถานะปัจจุบัน -->
+        <div class="space-y-4">
+          <div class="panel rounded-2xl p-4 shadow-sm flex flex-col sm:flex-row gap-3 items-center justify-between">
+            <div class="flex items-center gap-2 w-full sm:w-auto">
+              <label for="filterGh" class="text-sm text-slate-600 whitespace-nowrap">ตัวกรองการ์ด:</label>
+              <select id="filterGh"
+                class="w-full sm:w-48 px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-emerald-300">
+                <option value="ALL">ทั้งหมด (All)</option>
+                <option value="GH-01">GH-01</option>
+                <option value="GH-02">GH-02</option>
+                <option value="GH-03">GH-03</option>
+              </select>
+            </div>
+            <div class="text-sm text-slate-500">
+              จำนวนโรงเรือน: <strong id="ghCount" class="text-emerald-700">0</strong> แห่ง
+            </div>
+          </div>
+
+          <div id="ghGrid" class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div class="md:col-span-2 panel rounded-2xl p-10 text-center text-slate-400">
+              กำลังเชื่อมต่อ Firebase Firestore...
+            </div>
+          </div>
+        </div>
+
+        <!-- ส่วนแสดงรายการประวัติย้อนหลังของโรงเรือนที่เลือก -->
+        <div class="panel rounded-2xl p-6 shadow-sm space-y-4">
+          <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-slate-100 pb-4">
+            <div>
+              <h2 class="text-lg font-semibold text-slate-800">รายการประวัติย้อนหลัง (History Logs)</h2>
+              <p class="text-xs text-slate-500">แสดงข้อมูลย้อนหลังล่าสุด 20 รายการจาก Subcollection <code>logs</code></p>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-2">
+              <select id="historyGhSelect"
+                class="px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-sm font-medium focus:outline-none focus:ring-2 focus:ring-emerald-300">
+                <option value="GH-01">GH-01</option>
+                <option value="GH-02">GH-02</option>
+                <option value="GH-03">GH-03</option>
+              </select>
+              <button id="btnClearHistory" type="button"
+                class="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 text-xs font-medium transition">
+                ล้างประวัติโรงเรือนนี้
+              </button>
+            </div>
+          </div>
+
+          <div id="historyList" class="space-y-2.5 max-h-96 overflow-y-auto pr-1">
+            <div class="p-8 text-center text-sm text-slate-400">
+              กำลังโหลดประวัติย้อนหลัง...
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
+    import {
+      getFirestore, collection, doc, setDoc, addDoc, updateDoc, deleteDoc,
+      onSnapshot, query, orderBy, limit, getDocs, writeBatch, serverTimestamp
+    } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js";
+
+    // ============================================================
+    // TODO: วางค่า firebaseConfig ของคุณที่นี่
+    // ============================================================
+    const firebaseConfig = {
+      apiKey: "YOUR_API_KEY",
+      authDomain: "YOUR_PROJECT_ID.firebaseapp.com",
+      projectId: "YOUR_PROJECT_ID",
+      storageBucket: "YOUR_PROJECT_ID.firebasestorage.app",
+      messagingSenderId: "YOUR_SENDER_ID",
+      appId: "YOUR_APP_ID"
+    };
+
+    if (firebaseConfig.apiKey === "YOUR_API_KEY") {
+      document.getElementById("configWarning").classList.remove("hidden");
+      document.getElementById("ghGrid").innerHTML = `
+        <div class="md:col-span-2 panel rounded-2xl p-10 text-center text-amber-700">
+          กรุณานำค่า <strong>firebaseConfig</strong> มาใส่ในไฟล์ <code>index.html</code> ก่อนใช้งาน
+        </div>`;
+      document.getElementById("historyList").innerHTML = `
+        <div class="p-6 text-center text-sm text-amber-700">
+          กรุณาตั้งค่า <code>firebaseConfig</code> ก่อนดูประวัติ
+        </div>`;
+      throw new Error("Missing Firebase Configuration");
+    }
+
+    const app = initializeApp(firebaseConfig);
+    const db = getFirestore(app);
+    const ghCol = collection(db, "greenhouses");
+    let greenhouses = [];
+    let unsubscribeHistory = null;
+
+    function escapeHtml(value) {
+      const div = document.createElement("div");
+      div.textContent = String(value ?? "");
+      return div.innerHTML;
+    }
+
+    function formatThaiTime(isoOrTs) {
+      if (!isoOrTs) return "-";
+      const date = typeof isoOrTs.toDate === "function" ? isoOrTs.toDate() : new Date(isoOrTs);
+      if (Number.isNaN(date.getTime())) return "-";
+      return date.toLocaleString("th-TH", {
+        dateStyle: "short",
+        timeStyle: "medium"
+      });
+    }
+
+    // ฟังข้อมูลสถานะปัจจุบันของทุกโรงเรือนแบบ Real-time
+    onSnapshot(ghCol, (snapshot) => {
+      greenhouses = snapshot.docs
+        .map(d => ({ id: d.id, ...d.data() }))
+        .sort((a, b) => String(a.id).localeCompare(String(b.id)));
+      renderGreenhouses();
+    }, (err) => {
+      console.error(err);
+      Swal.fire("เชื่อมต่อ Firestore ไม่สำเร็จ", "ตรวจสอบ firebaseConfig หรือ Firestore Rules", "error");
+    });
+
+    // ฟังข้อมูลประวัติย้อนหลังของโรงเรือนที่เลือกแบบ Real-time
+    function subscribeHistory(ghId) {
+      if (unsubscribeHistory) {
+        unsubscribeHistory();
+      }
+      const logsCol = collection(db, "greenhouses", ghId, "logs");
+      const qLogs = query(logsCol, orderBy("recorded_at", "desc"), limit(20));
+
+      unsubscribeHistory = onSnapshot(qLogs, (snapshot) => {
+        const logs = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+        renderHistory(ghId, logs);
+      }, (err) => {
+        console.error(err);
+        document.getElementById("historyList").innerHTML = `
+          <div class="p-6 text-center text-sm text-rose-600">
+            ไม่สามารถโหลดประวัติของ ${escapeHtml(ghId)} ได้
+          </div>`;
+      });
+    }
+
+    function renderGreenhouses() {
+      const selected = document.getElementById("filterGh").value;
+      const list = selected === "ALL"
+        ? greenhouses
+        : greenhouses.filter(item => item.id === selected);
+
+      document.getElementById("ghCount").textContent = list.length;
+      const grid = document.getElementById("ghGrid");
+
+      if (list.length === 0) {
+        grid.innerHTML = `
+          <div class="md:col-span-2 panel rounded-2xl p-10 text-center text-slate-400">
+            ยังไม่มีข้อมูลโรงเรือน — กดปุ่ม <strong>"+ สร้างข้อมูลเริ่มต้น 3 โรงเรือน"</strong> หรือส่งค่าจากฟอร์มด้านซ้าย
+          </div>`;
+        return;
+      }
+
+      grid.innerHTML = list.map(gh => {
+        const s = gh.sensors || {};
+        const m = gh.motors || {};
+        const pumpOn = m.pump === "ON";
+        const fanOn = m.fan === "ON";
+
+        return `
+          <div class="panel rounded-2xl p-5 shadow-sm flex flex-col justify-between gap-4">
+            <div>
+              <div class="flex items-start justify-between gap-2">
+                <div>
+                  <span class="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
+                    ${escapeHtml(gh.id)}
+                  </span>
+                  <h3 class="text-base font-semibold text-slate-800 mt-1">${escapeHtml(gh.name || gh.id)}</h3>
+                </div>
+                <div class="flex gap-1.5">
+                  <button type="button" onclick="selectHistoryGh('${escapeHtml(gh.id)}')"
+                    class="text-xs px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 transition">
+                    ดูประวัติ
+                  </button>
+                  <button type="button" onclick="removeGreenhouse('${escapeHtml(gh.id)}')"
+                    class="text-xs px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 transition">
+                    ลบ
+                  </button>
+                </div>
+              </div>
+
+              <!-- ค่าเซ็นเซอร์หลัก -->
+              <div class="grid grid-cols-3 gap-2 mt-4 text-center">
+                <div class="p-2.5 rounded-xl bg-amber-50/80 border border-amber-100">
+                  <div class="text-[11px] text-amber-700">แสง (Lux)</div>
+                  <div class="text-sm font-semibold text-slate-800">${Number(s.light_lux ?? 0).toLocaleString()}</div>
+                </div>
+                <div class="p-2.5 rounded-xl bg-rose-50/80 border border-rose-100">
+                  <div class="text-[11px] text-rose-700">อุณหภูมิ</div>
+                  <div class="text-sm font-semibold text-slate-800">${Number(s.temperature_c ?? 0).toFixed(1)} °C</div>
+                </div>
+                <div class="p-2.5 rounded-xl bg-sky-50/80 border border-sky-100">
+                  <div class="text-[11px] text-sky-700">ความชื้น</div>
+                  <div class="text-sm font-semibold text-slate-800">${Number(s.humidity_pct ?? 0).toFixed(1)} %</div>
+                </div>
+              </div>
+
+              <!-- สถานะและปุ่มสลับมอเตอร์ -->
+              <div class="grid grid-cols-2 gap-2 mt-3">
+                <button type="button" onclick="toggleMotor('${escapeHtml(gh.id)}', 'pump', '${pumpOn ? "OFF" : "ON"}')"
+                  class="px-3 py-2 rounded-xl text-xs font-medium border transition flex items-center justify-between ${
+                    pumpOn
+                      ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+                      : "bg-slate-50 border-slate-200 text-slate-600"
+                  }">
+                  <span>ปั๊มน้ำ</span>
+                  <span class="font-semibold">${pumpOn ? "ON" : "OFF"}</span>
+                </button>
+                <button type="button" onclick="toggleMotor('${escapeHtml(gh.id)}', 'fan', '${fanOn ? "OFF" : "ON"}')"
+                  class="px-3 py-2 rounded-xl text-xs font-medium border transition flex items-center justify-between ${
+                    fanOn
+                      ? "bg-sky-50 border-sky-200 text-sky-800"
+                      : "bg-slate-50 border-slate-200 text-slate-600"
+                  }">
+                  <span>พัดลม/หมอก</span>
+                  <span class="font-semibold">${fanOn ? "ON" : "OFF"}</span>
+                </button>
+              </div>
+            </div>
+
+            <details class="pt-2 border-t border-slate-100">
+              <summary class="text-xs text-slate-500 cursor-pointer hover:text-emerald-700">
+                ดู Document JSON (${escapeHtml(gh.id)})
+              </summary>
+              <pre class="mt-2 p-2.5 rounded-xl bg-slate-900 text-emerald-300 text-[11px] overflow-x-auto">${escapeHtml(JSON.stringify(gh, null, 2))}</pre>
+            </details>
+          </div>
+        `;
+      }).join("");
+    }
+
+    function renderHistory(ghId, logs) {
+      const box = document.getElementById("historyList");
+      if (logs.length === 0) {
+        box.innerHTML = `
+          <div class="p-8 text-center text-sm text-slate-400">
+            ยังไม่มีประวัติย้อนหลังของ <strong>${escapeHtml(ghId)}</strong> — ลองส่งข้อมูลจากฟอร์มหรือกด <strong>"สุ่มค่าเซ็นเซอร์ 1 รอบ"</strong>
+          </div>`;
+        return;
+      }
+
+      box.innerHTML = logs.map((row, idx) => {
+        const s = row.sensors || {};
+        const m = row.motors || {};
+        const timeLabel = formatThaiTime(row.recorded_at || row.recorded_at_iso);
+
+        return `
+          <div class="p-3.5 rounded-xl bg-slate-50/90 border border-slate-200/80 text-xs space-y-2">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex items-center gap-2">
+                <span class="px-2 py-0.5 rounded-md bg-white border border-slate-200 font-semibold text-slate-700">
+                  #${logs.length - idx}
+                </span>
+                <span class="text-slate-600 font-medium">${escapeHtml(timeLabel)}</span>
+              </div>
+              <div class="flex items-center gap-2">
+                <span class="px-2 py-0.5 rounded-full ${m.pump === "ON" ? "bg-emerald-100 text-emerald-800" : "bg-slate-200 text-slate-600"}">
+                  ปั๊ม: ${escapeHtml(m.pump || "-")}
+                </span>
+                <span class="px-2 py-0.5 rounded-full ${m.fan === "ON" ? "bg-sky-100 text-sky-800" : "bg-slate-200 text-slate-600"}">
+                  พัดลม: ${escapeHtml(m.fan || "-")}
+                </span>
+              </div>
+            </div>
+
+            <div class="flex flex-wrap gap-3 text-slate-700">
+              <span>แสง: <strong>${Number(s.light_lux ?? 0).toLocaleString()}</strong> Lux</span>
+              <span>อุณหภูมิ: <strong>${Number(s.temperature_c ?? 0).toFixed(1)}</strong> °C</span>
+              <span>ความชื้น: <strong>${Number(s.humidity_pct ?? 0).toFixed(1)}</strong> %</span>
+            </div>
+
+            <details>
+              <summary class="text-[11px] text-slate-400 cursor-pointer hover:text-indigo-600">
+                ดูข้อมูล Log JSON (ID: ${escapeHtml(row.id)})
+              </summary>
+              <pre class="mt-1.5 p-2.5 rounded-lg bg-slate-900 text-emerald-300 text-[11px] overflow-x-auto">${escapeHtml(JSON.stringify(row, null, 2))}</pre>
+            </details>
+          </div>
+        `;
+      }).join("");
+    }
+
+    window.selectHistoryGh = (ghId) => {
+      const sel = document.getElementById("historyGhSelect");
+      sel.value = ghId;
+      subscribeHistory(ghId);
+    };
+
+    // บันทึกสถานะล่าสุด + เพิ่มประวัติลง Subcollection logs
+    document.getElementById("telemetryForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const id = document.getElementById("ghId").value.trim();
+      const name = document.getElementById("ghName").value.trim();
+      const light_lux = Number(document.getElementById("lightLux").value);
+      const temperature_c = Number(document.getElementById("tempC").value);
+      const humidity_pct = Number(document.getElementById("humidityPct").value);
+      const pump = document.getElementById("pumpMotor").value;
+      const fan = document.getElementById("fanMotor").value;
+      const extraRaw = document.getElementById("extraSensors").value.trim();
+
+      let extra = {};
+      if (extraRaw) {
+        try {
+          extra = JSON.parse(extraRaw);
+        } catch {
+          Swal.fire("JSON ไม่ถูกต้อง", "กรุณาตรวจสอบรูปแบบ JSON ในช่องฟิลด์เซ็นเซอร์เพิ่มเติม", "error");
+          return;
+        }
+      }
+
+      const nowIso = new Date().toISOString();
+      const payload = {
+        greenhouse_id: id,
+        name,
+        sensors: {
+          light_lux,
+          temperature_c,
+          humidity_pct,
+          ...extra
+        },
+        motors: { pump, fan }
+      };
+
+      await setDoc(doc(db, "greenhouses", id), {
+        ...payload,
+        updated_at: nowIso
+      }, { merge: true });
+
+      await addDoc(collection(db, "greenhouses", id, "logs"), {
+        ...payload,
+        source: "manual_form",
+        recorded_at: serverTimestamp(),
+        recorded_at_iso: nowIso
+      });
+
+      window.selectHistoryGh(id);
+      Swal.fire({ icon: "success", title: `บันทึก ${id} และประวัติแล้ว`, timer: 1000, showConfirmButton: false });
+    });
+
+    // สลับสถานะมอเตอร์โดยตรงจากการ์ด + บันทึก Log
+    window.toggleMotor = async (id, motorKey, nextState) => {
+      const nowIso = new Date().toISOString();
+      await updateDoc(doc(db, "greenhouses", id), {
+        [`motors.${motorKey}`]: nextState,
+        updated_at: nowIso
+      });
+
+      const currentGh = greenhouses.find(g => g.id === id) || {};
+      const nextMotors = { ...(currentGh.motors || {}), [motorKey]: nextState };
+      await addDoc(collection(db, "greenhouses", id, "logs"), {
+        greenhouse_id: id,
+        name: currentGh.name || id,
+        sensors: currentGh.sensors || {},
+        motors: nextMotors,
+        source: `motor_${motorKey}`,
+        recorded_at: serverTimestamp(),
+        recorded_at_iso: nowIso
+      });
+    };
+
+    // ลบเอกสารโรงเรือน
+    window.removeGreenhouse = async (id) => {
+      const res = await Swal.fire({
+        title: `ลบโรงเรือน ${id}?`,
+        icon: "warning",
+        showCancelButton: true,
+        confirmButtonColor: "#e11d48",
+        confirmButtonText: "ลบ",
+        cancelButtonText: "ยกเลิก"
+      });
+      if (res.isConfirmed) {
+        await deleteDoc(doc(db, "greenhouses", id));
+      }
+    };
+
+    // สร้างข้อมูลเริ่มต้น 3 โรงเรือน + บันทึกประวัติเริ่มต้น
+    document.getElementById("btnInitFarm").addEventListener("click", async () => {
+      const nowIso = new Date().toISOString();
+      const presets = [
+        {
+          id: "GH-01",
+          data: {
+            greenhouse_id: "GH-01",
+            name: "โรงเรือน 1 — ผักสลัด",
+            sensors: { light_lux: 18500, temperature_c: 28.4, humidity_pct: 74.0, soil_moisture: 66 },
+            motors: { pump: "ON", fan: "OFF" },
+            updated_at: nowIso
+          }
+        },
+        {
+          id: "GH-02",
+          data: {
+            greenhouse_id: "GH-02",
+            name: "โรงเรือน 2 — มะเดื่อฝรั่ง",
+            sensors: { light_lux: 34200, temperature_c: 32.1, humidity_pct: 61.5, soil_moisture: 58 },
+            motors: { pump: "OFF", fan: "ON" },
+            updated_at: nowIso
+          }
+        },
+        {
+          id: "GH-03",
+          data: {
+            greenhouse_id: "GH-03",
+            name: "โรงเรือน 3 — เมล่อน",
+            sensors: { light_lux: 27800, temperature_c: 30.2, humidity_pct: 68.0, ec_ms: 1.8 },
+            motors: { pump: "OFF", fan: "OFF" },
+            updated_at: nowIso
+          }
+        }
+      ];
+
+      const batch = writeBatch(db);
+      presets.forEach(p => {
+        batch.set(doc(db, "greenhouses", p.id), p.data);
+        const logRef = doc(collection(db, "greenhouses", p.id, "logs"));
+        batch.set(logRef, {
+          ...p.data,
+          source: "init_preset",
+          recorded_at: serverTimestamp(),
+          recorded_at_iso: nowIso
+        });
+      });
+      await batch.commit();
+      Swal.fire({ icon: "success", title: "สร้าง 3 โรงเรือนและประวัติแล้ว", timer: 1100, showConfirmButton: false });
+    });
+
+    // สุ่มค่าเซ็นเซอร์ทั้งหมด 1 รอบ + บันทึกประวัติให้ทุกโรงเรือน
+    document.getElementById("btnSimTick").addEventListener("click", async () => {
+      if (greenhouses.length === 0) return;
+      const nowIso = new Date().toISOString();
+      const batch = writeBatch(db);
+
+      greenhouses.forEach(gh => {
+        const ref = doc(db, "greenhouses", gh.id);
+        const light_lux = Math.floor(5000 + Math.random() * 40000);
+        const temperature_c = Number((25 + Math.random() * 11).toFixed(1));
+        const humidity_pct = Number((50 + Math.random() * 35).toFixed(1));
+        const nextSensors = {
+          ...(gh.sensors || {}),
+          light_lux,
+          temperature_c,
+          humidity_pct
+        };
+
+        batch.update(ref, {
+          sensors: nextSensors,
+          updated_at: nowIso
+        });
+
+        const logRef = doc(collection(db, "greenhouses", gh.id, "logs"));
+        batch.set(logRef, {
+          greenhouse_id: gh.id,
+          name: gh.name || gh.id,
+          sensors: nextSensors,
+          motors: gh.motors || { pump: "OFF", fan: "OFF" },
+          source: "sim_tick",
+          recorded_at: serverTimestamp(),
+          recorded_at_iso: nowIso
+        });
+      });
+
+      await batch.commit();
+      Swal.fire({ icon: "success", title: "สุ่มค่าและบันทึกประวัติทุกโรงเรือนแล้ว", timer: 1100, showConfirmButton: false });
+    });
+
+    // ล้างประวัติเฉพาะโรงเรือนที่เลือกใน History Box
+    document.getElementById("btnClearHistory").addEventListener("click", async () => {
+      const ghId = document.getElementById("historyGhSelect").value;
+      const res = await Swal.fire({
+        title: `ล้างประวัติย้อนหลังของ ${ghId}?`,
+        icon: "warning",
+        showCancelButton: true,
+        confirmButtonColor: "#e11d48",
+        confirmButtonText: "ล้างประวัติ",
+        cancelButtonText: "ยกเลิก"
+      });
+      if (res.isConfirmed) {
+        const snap = await getDocs(collection(db, "greenhouses", ghId, "logs"));
+        const batch = writeBatch(db);
+        snap.docs.forEach(d => batch.delete(d.ref));
+        await batch.commit();
+      }
+    });
+
+    // ล้างข้อมูลทั้งหมดใน Collection greenhouses
+    document.getElementById("btnResetFarm").addEventListener("click", async () => {
+      const res = await Swal.fire({
+        title: "ล้างข้อมูลทุกโรงเรือน?",
+        icon: "warning",
+        showCancelButton: true,
+        confirmButtonColor: "#e11d48",
+        confirmButtonText: "ยืนยัน",
+        cancelButtonText: "ยกเลิก"
+      });
+      if (res.isConfirmed) {
+        const snap = await getDocs(ghCol);
+        const batch = writeBatch(db);
+        snap.docs.forEach(d => batch.delete(d.ref));
+        await batch.commit();
+      }
+    });
+
+    document.getElementById("filterGh").addEventListener("change", renderGreenhouses);
+    document.getElementById("historyGhSelect").addEventListener("change", (e) => {
+      subscribeHistory(e.target.value);
+    });
+
+    // เริ่มต้นฟังประวัติของ GH-01
+    subscribeHistory(document.getElementById("historyGhSelect").value);
+  </script>
+</body>
+</html>
